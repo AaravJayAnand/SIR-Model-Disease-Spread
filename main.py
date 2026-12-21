@@ -2,33 +2,52 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
 import scipy.sparse
-import rich.progress as progress
 from constants import *
 from network_generation import generate_network
 
 trial_number = 1
 class Simulation:
     def __init__(self):
-        self.tick = 0 # Day of Simulation
+        ### NETWORKS ###
+        network = generate_network(n_trial=trial_number)
+        self.network = network[0]
+        self.ssl_network = scipy.sparse.load_npz("./results/network_test.npz") # SuperSpreader-Less because i suck at naming
+
+        with open("results/superspreaders.txt") as superspreaders:
+            self.high_degrees = set(map(int, superspreaders.readlines()))
+            
+        self.tick = 1 # Day of Simulation
         ### NORMAL DATA ###
+        n = 0
         self.individuals = np.zeros(POPULATION) # State 0: Susceptible
-        self.individuals[0:INITIAL_INFECTED] = 1 # State 1: Infected, set INITIAL_INFECTED people to state 1
+        for i in range(len(self.individuals)):
+            if i not in self.high_degrees:
+                self.individuals[i] = 1
+                n += 1
+            if n >= INITIAL_INFECTED:
+                break
         self.recovered = 0 # State 2: Recovered, 0 are recovered initially
-        self.data = {"day": [], "S": [], "I": [], "R": []} # Data for the network
+        self.data = {"day": [0], "S": [POPULATION - INITIAL_INFECTED], "I": [INITIAL_INFECTED], "R": [0]} # Data for the network
         self.stop = False
 
         ### SSL DATA ###
         self.ssl_individuals = np.zeros(POPULATION)
-        self.ssl_individuals[0:INITIAL_INFECTED] = 1
+        n = 0
+        for i in range(len(self.ssl_individuals)):
+            if i not in self.high_degrees:
+                self.ssl_individuals[i] = 1
+                n += 1
+            if n >= INITIAL_INFECTED:
+                break
         self.ssl_recovered = 0
-        self.ssl_data = {"day": [], "S": [], "I": [], "R": []} # Data for the network without superspreaders
+        self.ssl_data = {"day": [0], "S": [POPULATION - len(self.high_degrees) - INITIAL_INFECTED], "I": [INITIAL_INFECTED], "R": [0]} # Data for the network without superspreaders
         self.ssl_stop = False
 
-        ### NETWORKS ###
-        generate_network(n_trial=trial_number)
-        self.network = scipy.sparse.load_npz("./results/network.npz")
-        self.ssl_network = scipy.sparse.load_npz("./results/network_test.npz") # SuperSpreader-Less because i suck at naming
-            
+        assert sum(self.ssl_individuals) == INITIAL_INFECTED
+        assert sum(self.individuals) == INITIAL_INFECTED
+        assert self.network.get_shape() == (POPULATION, POPULATION)
+        assert self.ssl_network.get_shape() == (POPULATION, POPULATION)
+
     def update(self):
             ### NORMAL DATA ###
         # For all the people that are susceptible: (self.individuals == 0)
@@ -70,7 +89,7 @@ class Simulation:
             self.ssl_individuals[IR_mask] = 2
             self.ssl_recovered = int(np.sum(self.ssl_individuals == 2))
             self.ssl_data["day"].append(self.tick)
-            self.ssl_data["S"].append(int(np.sum(self.ssl_individuals == 0)))
+            self.ssl_data["S"].append(int(np.sum(self.ssl_individuals == 0)) - len(self.high_degrees))
             self.ssl_data["I"].append(int(np.sum(self.ssl_individuals == 1)))
             self.ssl_data["R"].append(self.ssl_recovered)
 
@@ -86,18 +105,20 @@ def run(graph=False):
     if graph:
         ## GRAPH ###
         plt.style.use("dark_background")
-        # plt.subplot(121)
-        # plt.plot(data["day"], data["S"], color=(1, 1, 0, 0.5), label="Susceptible (WITH)", lw=2)
-        # plt.plot(data["day"], data["I"], color=(1, 0, 0, 0.5), label="Infected (WITH)", lw=2)
-        # plt.plot(data["day"], data["R"], color=(0, 1, 0, 0.5), label="Recovered (WITH)", lw=2)
-        # plt.scatter(data["I"].idxmax(), data["I"].max(), label=f"Peak (WITH): {data["I"].max()} on day {data["I"].idxmax()}", color=(0.7, 0, 0, 0.5), marker="o")
-        plt.title(f"Targeted removal given a population of {POPULATION} with {INITIAL_INFECTED} initially infected")
+        plt.subplot(121)
+        plt.plot(data["day"], data["S"], color=(1, 1, 0, 0.5), label="Susceptible", lw=2)
+        plt.plot(data["day"], data["I"], color=(1, 0, 0, 0.5), label="Infected", lw=2)
+        plt.plot(data["day"], data["R"], color=(0, 1, 0, 0.5), label="Recovered", lw=2)
+        plt.scatter(data["I"].idxmax(), data["I"].max(), label=f"Peak: {data["I"].max()} on day {data["I"].idxmax()}", color=(0.7, 0, 0, 0.5), marker="o")
         plt.xlabel(f"Days ({data['day'][data.last_valid_index()]})")
         plt.ylabel(f"Number of Individuals")
-        # plt.subplot(122)
-        # plt.title(f"SIR model of COVID-19 given a population of {POPULATION} with {INITIAL_INFECTED} initially infected (WITHOUT SUPERSPREADERS)")
-        # plt.xlabel(f"Days ({ssl_data['day'][ssl_data.last_valid_index()]})")
-        # plt.ylabel(f"Number of Individuals")
+        plt.title("Standard Network")
+        plt.legend()
+
+        plt.subplot(122)
+        plt.title("Targeted Removal")
+        plt.xlabel(f"Days ({ssl_data['day'][ssl_data.last_valid_index()]})")
+        plt.ylabel(f"Number of Individuals")
         plt.plot(ssl_data["day"], ssl_data["S"], color=(1, 1, 0, 0.5), label="Susceptible", lw=2)
         plt.plot(ssl_data["day"], ssl_data["I"], color=(1, 0, 0, 0.5), label="Infected", lw=2)
         plt.plot(ssl_data["day"], ssl_data["R"], color=(0, 1, 0, 0.5), label="Recovered", lw=2)
@@ -108,14 +129,14 @@ def run(graph=False):
                 "Last Day (SSL)": ssl_data.last_valid_index(),
                 # "Last Day (RR)": ssl_data.last_valid_index(),
                 "Last S": data["S"][data.last_valid_index()] / POPULATION * 100,
-                "Last S (SSL)": ssl_data["S"][ssl_data.last_valid_index()] / POPULATION * 100,
+                "Last S (SSL)": ssl_data["S"][ssl_data.last_valid_index()] / (POPULATION - len(simulation.high_degrees)) * 100,
                 # "Last S (RR)": ssl_data["S"][ssl_data.last_valid_index()] / POPULATION * 100,
                 "Last R": data["R"][data.last_valid_index()] / POPULATION * 100,
-                "Last R (SSL)": ssl_data["R"][ssl_data.last_valid_index()] / POPULATION * 100,
+                "Last R (SSL)": ssl_data["R"][ssl_data.last_valid_index()] / (POPULATION - len(simulation.high_degrees)) * 100,
                 # "Last R (RR)": ssl_data["R"][ssl_data.last_valid_index()] / POPULATION * 100,
                 "Max Infected": data["I"].max() / POPULATION * 100,
-                "Max Infected (SSL)": ssl_data["I"].max() / POPULATION * 100,
-                "Max Infected (RR)": ssl_data["I"].max() / POPULATION * 100,
+                "Max Infected (SSL)": ssl_data["I"].max() / (POPULATION - len(simulation.high_degrees)) * 100,
+                # "Max Infected (RR)": ssl_data["I"].max() / POPULATION * 100,
                 "Max Infected Day": data["I"].idxmax(),
                 "Max Infected Day (SSL)": ssl_data["I"].idxmax(),
                 # "Max Infected Day (RR)": ssl_data["I"].idxmax(),
@@ -131,43 +152,35 @@ def simulate():
         "Initial Infected": INITIAL_INFECTED, 
         "Last Day": [], 
         "Last Day (SSL)": [],
-        # "Last Day (RR)": [],
         "Last S": [],
         "Last S (SSL)": [], 
-        # "Last S (RR)": [], 
         "Last R": [], 
         "Last R (SSL)": [], 
-        # "Last R (RR)": [], 
         "Max Infected": [], 
         "Max Infected (SSL)": [], 
-        # "Max Infected (RR)": [], 
         "Max Infected Day": [],
         "Max Infected Day (SSL)": [],
-        # "Max Infected Day (RR)": [],
-               }
+        }
 
     trials = 10
 
-    # bar = progress.Progress()
-    # task = bar.add_task(f"Simulation x {trials}...", total=trials)
-
-    # with bar:
     for i in range(trials):
         trial_number = i + 1
         sim = run()
         for key in list(results.keys())[5:]:
-            results[key].append(round(sim[0][key]))
-            # bar.update(task, advance=1)
+            results[key].append(sim[0][key])
 
+    
+        
     try:
         final = pd.read_csv("./results/results.csv")
     except:
-        final = pd.DataFrame(columns=results.keys())
+        final = pd.DataFrame(columns=[*results.keys(), *list(map("STDEV ".__add__, list(results.keys())[5:]))])
 
-    final.loc[-1] = list(map(np.mean, list(results.values())))
+    final.loc[-1] = list(map(lambda x: round(np.mean(x)), list(results.values()))) + list(map(lambda x: round(np.std(x, ddof=1), 2), list(results.values())[5:]))
 
     pd.DataFrame(final).to_csv("./results/results.csv", index=False)
 
-# simulate()
-run(True)
-plt.show()
+simulate()
+# run(True)
+# plt.show()
