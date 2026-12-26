@@ -10,3 +10,5 @@ INITIAL_INFECTED = 40
 ### Network ###
 LOGN_STDEV = 0.45
 LOGN_MU = np.log(4) + LOGN_STDEV ** 2
+
+REMOVAL_FRAC = 0.3
