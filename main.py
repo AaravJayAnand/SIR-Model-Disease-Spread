@@ -1,6 +1,6 @@
-import matplotlib.pyplot as plt
-import pandas as pd
+import matplotlib.pyplot as plt import pandas as pd
 import numpy as np
+import rich.progress
 from constants import *
 from network_generation import *
 
@@ -74,7 +74,7 @@ def run(population, network, removed=np.array([]), graph=False) -> tuple[dict, p
 
     return simulation.results, pd.DataFrame(simulation.data), simulation.realized_population_size
 
-def simulate():
+def simulate_for_graph():
     # simulation preparations and definitions
     # NOTE: *_results has to mimic Simulation.return_output
     trials = 500
@@ -163,15 +163,6 @@ def simulate():
     target_final = sum(target_data) / len(target_data)
     target_final["day"] = range(0, len(target_final))
 
-    # data output, unpacking, and storing
-    try:
-        final = pd.read_csv("results.csv")
-    except:
-        final = pd.DataFrame(columns=["Removal Method", *base_results.keys(), *list(map("STDEV ".__add__, list(base_results.keys())))])
-
-    final.loc[len(final)] = list(["No Removal"] + list(map(lambda x: round(np.mean(x), 2), list(base_results.values()))) + list(map(lambda x: round(np.std(x, ddof=1), 2), list(base_results.values())))) # ddof=1 -> sample stdev
-    final.loc[len(final)] = list(["Random Removal"] + list(map(lambda x: round(np.mean(x), 2), list(random_results.values()))) + list(map(lambda x: round(np.std(x, ddof=1), 2), list(random_results.values()))))
-    final.loc[len(final)] = list(["Targeted Removal"] + list(map(lambda x: round(np.mean(x), 2), list(target_results.values()))) + list(map(lambda x: round(np.std(x, ddof=1), 2), list(target_results.values()))))
 
     data_sources = [base_final, random_final, target_final] 
 
@@ -219,7 +210,82 @@ def simulate():
 
     plt.show(block=True)
 
-    pd.DataFrame(final).to_csv("results.csv", index=False)
 
-simulate()
+def sweep():
+    bar = rich.progress.Progress()
+    trials = 100
+    p = 0.01
+    task = bar.add_task("running sweep", total=trials*100)
+    with bar:
+        for P in range(101):
+            p = P / 100
+            base_results = {
+                    "Last Day": [], 
+                    "Last S": [],
+                    "Last R": [], 
+                    "Max Infected": [], 
+                    "Max Infected Day": [],
+                    }
+            random_results = {
+                    "Last Day": [], 
+                    "Last S": [],
+                    "Last R": [], 
+                    "Max Infected": [], 
+                    "Max Infected Day": [],
+                    }
+            target_results = {
+                    "Last Day": [], 
+                    "Last S": [],
+                    "Last R": [], 
+                    "Max Infected": [], 
+                    "Max Infected Day": [],
+                    }
+            base_data: list[pd.DataFrame] = []
+            random_data: list[pd.DataFrame] = []
+            target_data: list[pd.DataFrame] = []
 
+            base_pop_avg = []
+            random_pop_avg = []
+            target_pop_avg = []
+
+            # running the actual simulation
+            for i in range(trials):
+                # print(i)
+                network, degrees = generate_network()
+                base_test = run(POPULATION, network)
+
+                random, random_removed = random_removal(network, p)
+                random_test = run(POPULATION, random, random_removed)
+
+                target, target_removed = targeted_removal(network, degrees, p)
+                target_test = run(POPULATION, target, target_removed)
+
+                for key in base_test[0].keys():
+                    base_results[key].append(base_test[0][key])
+                for key in random_test[0].keys():
+                    random_results[key].append(random_test[0][key])
+                for key in target_test[0].keys():
+                    target_results[key].append(target_test[0][key])
+
+                base_data.append(base_test[1])
+                random_data.append(random_test[1])
+                target_data.append(target_test[1])
+
+                base_pop_avg.append(base_test[2])
+                random_pop_avg.append(random_test[2])
+                target_pop_avg.append(target_test[2])
+                bar.advance(task)
+            # data output, unpacking, and storing
+            try:
+                final = pd.read_csv("results.csv")
+            except:
+                final = pd.DataFrame(columns=["p Value", "Removal Method", *base_results.keys(), "Number of Trials", *list(map("STDEV ".__add__, list(base_results.keys())))])
+
+            final.loc[len(final)] = list([p, "No Removal"] + list(map(lambda x: round(np.mean(x), 2), list(base_results.values()))) + [trials] + list(map(lambda x: round(np.std(x, ddof=1), 2), list(base_results.values())))) # ddof=1 -> sample stdev
+            final.loc[len(final)] = list([p, "Random Removal"] + list(map(lambda x: round(np.mean(x), 2), list(random_results.values()))) + [trials] + list(map(lambda x: round(np.std(x, ddof=1), 2), list(random_results.values()))))
+            final.loc[len(final)] = list([p, "Targeted Removal"] + list(map(lambda x: round(np.mean(x), 2), list(target_results.values()))) + [trials] +  list(map(lambda x: round(np.std(x, ddof=1), 2), list(target_results.values()))))
+
+            pd.DataFrame(final).to_csv("results.csv", index=False)
+
+# simulate_for_graph()
+sweep()
