@@ -1,4 +1,5 @@
-import matplotlib.pyplot as plt import pandas as pd
+import matplotlib.pyplot as plt
+import pandas as pd
 import numpy as np
 import rich.progress
 from constants import *
@@ -63,7 +64,7 @@ class Simulation:
             "Last Day": data.last_valid_index(),
             "Last S": data["S"][data.last_valid_index()] / self.realized_population_size * 100,
             "Last R": data["R"][data.last_valid_index()] / self.realized_population_size * 100,
-            "Max Infected": data["I"].max() / self.realized_population_size * 100,
+            "Max Infected": data["I"].max(),
             "Max Infected Day": data["I"].idxmax(),
             }
 
@@ -130,10 +131,6 @@ def simulate_for_graph():
         base_data.append(base_test[1])
         random_data.append(random_test[1])
         target_data.append(target_test[1])
-
-        base_pop_avg.append(base_test[2])
-        random_pop_avg.append(random_test[2])
-        target_pop_avg.append(target_test[2])
 
     ## averaging data ##
     # populations
@@ -213,12 +210,26 @@ def simulate_for_graph():
 
 def sweep():
     bar = rich.progress.Progress()
-    trials = 100
-    p = 0.01
-    task = bar.add_task("running sweep", total=trials*100)
+    trials = 500
+    task = bar.add_task("running sweep", total=trials*99)
+
+    base_stdevs = []
+    random_stdevs = []
+    target_stdevs = []
+    
+    template = {
+            "Last Day": [], 
+            "Last S": [],
+            "Last R": [], 
+            "Max Infected": [], 
+            "Max Infected Day": [],
+            }
+    final = pd.DataFrame(columns=["p Value", "Removal Method", *template.keys(), "Number of Trials", *list(map("STDEV ".__add__, list(template.keys())))])
+
     with bar:
-        for P in range(101):
+        for P in range(100):
             p = P / 100
+
             base_results = {
                     "Last Day": [], 
                     "Last S": [],
@@ -244,15 +255,13 @@ def sweep():
             random_data: list[pd.DataFrame] = []
             target_data: list[pd.DataFrame] = []
 
-            base_pop_avg = []
-            random_pop_avg = []
-            target_pop_avg = []
-
             # running the actual simulation
             for i in range(trials):
-                # print(i)
                 network, degrees = generate_network()
-                base_test = run(POPULATION, network)
+                if p == 0:
+                    base_test = run(POPULATION, network)
+                    for key in base_test[0].keys():
+                        base_results[key].append(base_test[0][key])
 
                 random, random_removed = random_removal(network, p)
                 random_test = run(POPULATION, random, random_removed)
@@ -260,32 +269,51 @@ def sweep():
                 target, target_removed = targeted_removal(network, degrees, p)
                 target_test = run(POPULATION, target, target_removed)
 
-                for key in base_test[0].keys():
-                    base_results[key].append(base_test[0][key])
                 for key in random_test[0].keys():
                     random_results[key].append(random_test[0][key])
                 for key in target_test[0].keys():
                     target_results[key].append(target_test[0][key])
 
-                base_data.append(base_test[1])
-                random_data.append(random_test[1])
-                target_data.append(target_test[1])
-
-                base_pop_avg.append(base_test[2])
-                random_pop_avg.append(random_test[2])
-                target_pop_avg.append(target_test[2])
                 bar.advance(task)
-            # data output, unpacking, and storing
-            try:
-                final = pd.read_csv("results.csv")
-            except:
-                final = pd.DataFrame(columns=["p Value", "Removal Method", *base_results.keys(), "Number of Trials", *list(map("STDEV ".__add__, list(base_results.keys())))])
 
-            final.loc[len(final)] = list([p, "No Removal"] + list(map(lambda x: round(np.mean(x), 2), list(base_results.values()))) + [trials] + list(map(lambda x: round(np.std(x, ddof=1), 2), list(base_results.values())))) # ddof=1 -> sample stdev
+            # data output, unpacking, and storing
+            if p == 0:
+                final.loc[len(final)] = list([p, "No Removal"] + list(map(lambda x: round(np.mean(x), 2), list(base_results.values()))) + [trials] + list(map(lambda x: round(np.std(x, ddof=1), 2), list(base_results.values())))) # ddof=1 -> sample stdev
             final.loc[len(final)] = list([p, "Random Removal"] + list(map(lambda x: round(np.mean(x), 2), list(random_results.values()))) + [trials] + list(map(lambda x: round(np.std(x, ddof=1), 2), list(random_results.values()))))
             final.loc[len(final)] = list([p, "Targeted Removal"] + list(map(lambda x: round(np.mean(x), 2), list(target_results.values()))) + [trials] +  list(map(lambda x: round(np.std(x, ddof=1), 2), list(target_results.values()))))
 
-            pd.DataFrame(final).to_csv("results.csv", index=False)
+            final.to_csv("results.csv", index=False)
+
+def threshold_graph():
+    final = pd.read_csv("results.csv")
+
+    # graph
+    plt.style.use("dark_background")
+    plt.title("Total Infection SDs Over Different p (Threshold Indicators)")
+
+    base_stdevs = final.loc[final["Removal Method"]=="No Removal", "STDEV Last R"]
+    random_stdevs = final.loc[final["Removal Method"]=="Random Removal", "STDEV Last R"]
+    target_stdevs = final.loc[final["Removal Method"]=="Targeted Removal", "STDEV Last R"]
+
+    while len(base_stdevs) < len(random_stdevs):
+        base_stdevs.loc[len(base_stdevs)] = base_stdevs.loc[0]
+
+    plt.plot(np.array(range(100)) / 100, base_stdevs, label="No Removal", color=(0, 1, 1))
+    plt.plot(np.array(range(100)) / 100, random_stdevs, label="Random Removal", color=(1, 1, 0))
+    plt.plot(np.array(range(100)) / 100, target_stdevs, label="Targeted Removal", color=(1, 0, 1))
+
+    random_sweep = final.loc[random_stdevs.idxmax(), "p Value"]
+    plt.axvline(random_sweep, label=f"Random Removal Sweep at p={random_sweep}", linestyle="--")
+    # print("Random Removal Sweep:", random_sweep)
+
+    target_sweep = final.loc[target_stdevs.idxmax(), "p Value"]
+    plt.axvline(target_sweep, label=f"Targeted Removal Sweep at p={target_sweep}", linestyle="--")
+    # print("Targeted Removal Sweep:", target_sweep)
+
+
+    plt.legend()
+    plt.show()
 
 # simulate_for_graph()
-sweep()
+# sweep()
+threshold_graph()
